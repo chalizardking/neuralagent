@@ -163,8 +163,6 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
                     chain_of_thought=response_item.get('reasoning_content', {}).get('text'),
                 )
                 db.add(thinking_message)
-                db.commit()
-                db.refresh(thinking_message)
             elif response_item.get('type') == 'text':
                 response_data = extract_json(response_item.get('text'))
     else:
@@ -178,8 +176,6 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
         text=json.dumps(response_data),
     )
     db.add(ai_message)
-    db.commit()
-    db.refresh(ai_message)
 
     if response_data.get('current_state', {}).get('save_to_memory', False):
         memory_text = response_data['current_state'].get('memory')
@@ -189,8 +185,6 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
                 text=memory_text,
             )
             db.add(memory_entry)
-            db.commit()
-            db.refresh(memory_entry)
 
     # Iterate over all actions
     actions_arr = response_data.get('actions', [])
@@ -200,13 +194,9 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
         if action_type == 'task_completed' and len(actions_arr) == 1:
             task.status = ThreadTaskStatus.COMPLETED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
-            db.commit()
-            db.refresh(instance)
 
             # ai_message = ThreadMessage(
             #     thread_id=instance.id,
@@ -216,19 +206,13 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
             #     text=json.dumps({'actions': [{'action': 'task_completed'}]}),
             # )
             # db.add(ai_message)
-            # db.commit()
-            # db.refresh(ai_message)
 
         elif action_type == 'task_failed':
             task.status = ThreadTaskStatus.FAILED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
-            db.commit()
-            db.refresh(instance)
 
             # ai_message = ThreadMessage(
             #     thread_id=instance.id,
@@ -238,8 +222,6 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
             #     text=json.dumps({'actions': [{'action': 'task_failed'}]}),
             # )
             # db.add(ai_message)
-            # db.commit()
-            # db.refresh(ai_message)
 
         elif action_type == 'tool_use':
             tool = act['params'].get('tool')
@@ -261,7 +243,6 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
                     text=tool_output_text,
                 )
                 db.add(memory_entry)
-                db.commit()
-                db.refresh(memory_entry)
 
+    db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
     return response_data
