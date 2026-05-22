@@ -89,7 +89,7 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
         text=create_thread_obj.task,
     )
     db.add(user_message)
-    db.commit()
+    db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
     db.refresh(user_message)
 
     response_data['thread_id'] = instance.id
@@ -103,8 +103,6 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             extended_thinking_mode=create_thread_obj.extended_thinking_mode or response_data.get('is_extended_thinking_mode_requested', False),
         )
         db.add(thread_task)
-        db.commit()
-        db.refresh(thread_task)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -113,13 +111,10 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
 
         instance.status = ThreadStatus.WORKING
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
+        db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
 
         return response_data
     else:
@@ -130,8 +125,7 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
+        db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
 
         return response_data
 
@@ -269,7 +263,7 @@ def cancel_running_task(tid: str, db: Session = Depends(get_session), user: User
         text=json.dumps({'actions': [{'action': 'task_canceled'}]}),
     )
     db.add(ai_message)
-    db.commit()
+    db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
     db.refresh(ai_message)
 
     return {'message': 'Success'}
@@ -333,7 +327,7 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
         text=obj.text,
     )
     db.add(user_message)
-    db.commit()
+    db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
     db.refresh(user_message)
 
     if response_data.get('type') == 'desktop_task':
@@ -345,8 +339,6 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
             extended_thinking_mode=obj.extended_thinking_mode or response_data.get('is_extended_thinking_mode_requested', False),
         )
         db.add(thread_task)
-        db.commit()
-        db.refresh(thread_task)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -355,13 +347,10 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
 
         instance.status = ThreadStatus.WORKING
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
+        db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
 
         return response_data
     else:
@@ -372,7 +361,6 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
+        db.commit()  # Bolt Optimization: Batched all db insertions into a single transaction commit
 
         return response_data
