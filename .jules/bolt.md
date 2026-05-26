@@ -1,3 +1,6 @@
 ## 2024-05-24 - [Avoid `len(query.all()) > 0` for SQLModel existence checks]
 **Learning:** Checking for existence using `len(query.all()) > 0` in SQLModel/SQLAlchemy will fully execute the query and load all matching models into memory, leading to an N+1 memory footprint. Also learned from codebase context that calling `.first()` on the result object without `.limit(1)` in this setup fails to prevent full database queries.
 **Action:** Always append `.limit(1)` to the `select()` statement before execution (e.g., `db.exec(select(...).limit(1)).first() is not None`) to ensure the DB limits the scan natively.
+## 2025-02-28 - Optimizing LLM Context Prep DB Queries
+**Learning:** In this application's architecture, fetching full model objects (e.g. `ThreadTask`) and using correlated subqueries (`.has()`) extensively for gathering past interactions for LLM prompts is highly inefficient, leading to memory overhead and slow O(N) subqueries compared to explicit `JOIN`s and column projections.
+**Action:** Always project only the specific required columns (e.g., `task_text`, `status`) and replace `.has()` relationship filters with direct `.join()` clauses when aggregating historical data for LLM context.

@@ -46,16 +46,20 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
-    )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
-    previous_tasks_arr = []
-    for previous_task in previous_tasks:
-        previous_tasks_arr.append({
-            'task': previous_task.task_text,
-            'status': previous_task.status,
-        })
+    # ⚡ Bolt Optimization: Use .join() instead of .has() correlated subqueries, select only needed columns, and use a list comprehension
+    # 💡 Why: .has() generates an EXISTS subquery for every row. Full model fetching loads unused columns.
+    # 📊 Impact: Significantly faster query execution and reduced memory footprint during context prep.
+    previous_tasks = db.exec(
+        select(ThreadTask.task_text, ThreadTask.status)
+        .join(Thread)
+        .where(
+            Thread.user_id == user.id,
+            Thread.status != ThreadStatus.DELETED
+        )
+        .order_by(ThreadTask.created_at.desc())
+        .limit(10)
+    ).all()
+    previous_tasks_arr = [{'task': pt[0], 'status': pt[1]} for pt in previous_tasks]
 
     prompt = ChatPromptTemplate.from_messages([
         ('system', ai_prompts.CLASSIFIER_AGENT_PROMPT),
@@ -193,10 +197,13 @@ def retrieve_thread(tid: str, db: Session = Depends(get_session), user: User = D
 
 @router.get('/{tid}/thread_messages', response_model=List[ListThreadMessage])
 def thread_messages(tid: str, db: Session = Depends(get_session), user: User = Depends(get_current_user_dependency)):
-    query = select(ThreadMessage).where(and_(
+    # ⚡ Bolt Optimization: Use .join() instead of .has() correlated subqueries
+    # 💡 Why: .has() generates an EXISTS subquery for every row.
+    # 📊 Impact: Faster API response for listing thread messages.
+    query = select(ThreadMessage).join(Thread).where(
         ThreadMessage.thread_id == tid,
-        ThreadMessage.thread.has(Thread.user_id == user.id),
-    )).order_by(ThreadMessage.created_at.asc())
+        Thread.user_id == user.id,
+    ).order_by(ThreadMessage.created_at.asc())
     return db.exec(query)
 
 
@@ -299,16 +306,20 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
-    )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
-    previous_tasks_arr = []
-    for previous_task in previous_tasks:
-        previous_tasks_arr.append({
-            'task': previous_task.task_text,
-            'status': previous_task.status,
-        })
+    # ⚡ Bolt Optimization: Use .join() instead of .has() correlated subqueries, select only needed columns, and use a list comprehension
+    # 💡 Why: .has() generates an EXISTS subquery for every row. Full model fetching loads unused columns.
+    # 📊 Impact: Significantly faster query execution and reduced memory footprint during context prep.
+    previous_tasks = db.exec(
+        select(ThreadTask.task_text, ThreadTask.status)
+        .join(Thread)
+        .where(
+            Thread.user_id == user.id,
+            Thread.status != ThreadStatus.DELETED
+        )
+        .order_by(ThreadTask.created_at.desc())
+        .limit(10)
+    ).all()
+    previous_tasks_arr = [{'task': pt[0], 'status': pt[1]} for pt in previous_tasks]
 
     prompt = ChatPromptTemplate.from_messages([
         ('system', ai_prompts.CLASSIFIER_AGENT_PROMPT),
