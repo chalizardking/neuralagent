@@ -53,17 +53,21 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
     ))).first()
 
     if not current_plan:
-        previous_tasks = db.exec(select(ThreadTask).where(and_(
-            ThreadTask.thread.has(Thread.user_id == user.id),
-            ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
-            ThreadTask.status != ThreadTaskStatus.WORKING,
-        )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
-        previous_tasks_arr = []
-        for previous_task in previous_tasks:
-            previous_tasks_arr.append({
-                'task': previous_task.task_text,
-                'status': previous_task.status,
-            })
+        # ⚡ Bolt Optimization: Use .join() instead of .has() correlated subqueries, select only needed columns, and use a list comprehension
+        # 💡 Why: .has() generates an EXISTS subquery for every row. Full model fetching loads unused columns.
+        # 📊 Impact: Significantly faster query execution and reduced memory footprint during context prep.
+        previous_tasks = db.exec(
+            select(ThreadTask.task_text, ThreadTask.status)
+            .join(Thread)
+            .where(
+                Thread.user_id == user.id,
+                Thread.status != ThreadStatus.DELETED,
+                ThreadTask.status != ThreadTaskStatus.WORKING,
+            )
+            .order_by(ThreadTask.created_at.desc())
+            .limit(10)
+        ).all()
+        previous_tasks_arr = [{'task': pt[0], 'status': pt[1]} for pt in previous_tasks]
 
         llm = llm_provider.get_llm(agent='planner', temperature=0.3)
 
@@ -209,16 +213,19 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
     else:
         llm = llm_provider.get_llm(agent='computer_use', temperature=0.0)
 
-    previous_subtasks = db.exec(select(PlanSubtask).where(and_(
-        PlanSubtask.status != SubtaskStatus.ACTIVE,
-        PlanSubtask.plan.has(ThreadTaskPlan.thread_task_id == task.id)
-    )).order_by(PlanSubtask.ordering.asc())).all()
-    previous_subtasks_arr = []
-    for previous_subtask in previous_subtasks:
-        previous_subtasks_arr.append({
-            'subtask_text': previous_subtask.subtask_text,
-            'status': previous_subtask.status,
-        })
+    # ⚡ Bolt Optimization: Use .join() instead of .has() correlated subqueries, select only needed columns, and use a list comprehension
+    # 💡 Why: .has() generates an EXISTS subquery for every row. Full model fetching loads unused columns.
+    # 📊 Impact: Significantly faster query execution and reduced memory footprint during context prep.
+    previous_subtasks = db.exec(
+        select(PlanSubtask.subtask_text, PlanSubtask.status)
+        .join(ThreadTaskPlan)
+        .where(
+            PlanSubtask.status != SubtaskStatus.ACTIVE,
+            ThreadTaskPlan.thread_task_id == task.id
+        )
+        .order_by(PlanSubtask.ordering.asc())
+    ).all()
+    previous_subtasks_arr = [{'subtask_text': ps[0], 'status': ps[1]} for ps in previous_subtasks]
 
     screenshot_user_message_block = None
     if next_step_req.screenshot_b64:
@@ -249,11 +256,19 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
         action_history.append(previous_action_dict)
 
     if task.needs_memory_from_previous_tasks is True:
-        tasks_for_memory = db.exec(select(ThreadTask).where(and_(
-            ThreadTask.thread.has(Thread.user_id == user.id),
-            ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
-        )).order_by(ThreadTask.created_at.desc()).limit(5)).all()
-        tasks_for_memory_ids = [task.id for task in tasks_for_memory]
+        # ⚡ Bolt Optimization: Use .join() instead of .has() correlated subqueries and fetch only IDs
+        # 💡 Why: .has() generates an EXISTS subquery for every row. Full model fetching loads unused columns.
+        # 📊 Impact: Significantly faster query execution and reduced memory footprint during context prep.
+        tasks_for_memory_ids = db.exec(
+            select(ThreadTask.id)
+            .join(Thread)
+            .where(
+                Thread.user_id == user.id,
+                Thread.status != ThreadStatus.DELETED
+            )
+            .order_by(ThreadTask.created_at.desc())
+            .limit(5)
+        ).all()
         memory_items = db.exec(
             select(ThreadTaskMemoryEntry).where(
                 ThreadTaskMemoryEntry.thread_task_id.in_(tasks_for_memory_ids)
