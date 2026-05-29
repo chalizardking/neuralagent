@@ -30,9 +30,12 @@ def get_suggestions(request: SuggestorRequest, db: Session = Depends(get_session
         {"type": "text", "text": f"Current Running Apps: {json.dumps(request.current_running_apps)}"},
     ]
 
-    most_recent_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use .join() instead of .has() for relationship filtering
+    # 💡 Why: .has() generates a correlated EXISTS subquery which is slower, while .join() performs a standard INNER JOIN.
+    # 📊 Impact: Improves query performance by eliminating the N+1 correlated subquery issue.
+    most_recent_tasks = db.exec(select(ThreadTask).join(ThreadTask.thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(20)).all()
     most_recent_tasks_arr = []
     for recent_task in most_recent_tasks:
