@@ -1,3 +1,6 @@
 ## 2024-05-24 - [Avoid `len(query.all()) > 0` for SQLModel existence checks]
 **Learning:** Checking for existence using `len(query.all()) > 0` in SQLModel/SQLAlchemy will fully execute the query and load all matching models into memory, leading to an N+1 memory footprint. Also learned from codebase context that calling `.first()` on the result object without `.limit(1)` in this setup fails to prevent full database queries.
 **Action:** Always append `.limit(1)` to the `select()` statement before execution (e.g., `db.exec(select(...).limit(1)).first() is not None`) to ensure the DB limits the scan natively.
+## 2024-05-24 - [Avoid `.has()` correlated subqueries for SQLModel/SQLAlchemy relations]
+**Learning:** Using the `.has()` method on relationships (e.g., `ThreadTask.thread.has(Thread.user_id == user.id)`) creates an `EXISTS` correlated subquery for each record, leading to an O(N) performance bottleneck during database execution. Furthermore, using `.has()` inside an `update()` statement is either unsupported or highly problematic as an `UPDATE ... JOIN` across various SQL dialects.
+**Action:** Always replace `.has()` clauses with explicit `.join(TargetModel)` and `TargetModel.column == value` filters in `select()` statements. For `update()` statements, use `.where(Model.foreign_key.in_(subquery))` instead.
