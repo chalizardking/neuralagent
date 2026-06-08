@@ -200,13 +200,10 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
         if action_type == 'task_completed' and len(actions_arr) == 1:
             task.status = ThreadTaskStatus.COMPLETED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
             db.commit()
-            db.refresh(instance)
 
             # ai_message = ThreadMessage(
             #     thread_id=instance.id,
@@ -222,13 +219,10 @@ def next_step(tid: str, next_step_req: BackgroundNextStepRequest, db: Session = 
         elif action_type == 'task_failed':
             task.status = ThreadTaskStatus.FAILED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
             db.commit()
-            db.refresh(instance)
 
             # ai_message = ThreadMessage(
             #     thread_id=instance.id,

@@ -150,7 +150,6 @@ def update_thread(tid: str, update_obj: UpdateThread, db: Session = Depends(get_
     instance.title = update_obj.title
     db.add(instance)
     db.commit()
-    db.refresh(instance)
 
     return {'message': 'Success'}
 
@@ -172,7 +171,6 @@ def delete_thread(tid: str, db: Session = Depends(get_session), user: User = Dep
     instance.status = ThreadStatus.DELETED
     db.add(instance)
     db.commit()
-    db.refresh(instance)
 
     return {'message': 'Success'}
 
@@ -239,8 +237,6 @@ def cancel_running_task(tid: str, db: Session = Depends(get_session), user: User
 
     instance.status = ThreadStatus.STANDBY
     db.add(instance)
-    db.commit()
-    db.refresh(instance)
 
     running_task = db.exec(select(ThreadTask).where(and_(
         ThreadTask.thread_id == tid,
@@ -250,8 +246,6 @@ def cancel_running_task(tid: str, db: Session = Depends(get_session), user: User
     if running_task:
         running_task.status = ThreadTaskStatus.CANCELED
         db.add(running_task)
-        db.commit()
-        db.refresh(running_task)
 
         db.exec(update(ThreadTaskPlan).where(ThreadTaskPlan.thread_task_id == running_task.id).values(
             status=ThreadTaskPlanStatus.CANCELED,
@@ -263,14 +257,13 @@ def cancel_running_task(tid: str, db: Session = Depends(get_session), user: User
 
     ai_message = ThreadMessage(
         thread_id=instance.id,
-        thread_task_id=running_task.id,
+        thread_task_id=running_task.id if running_task else None,
         thread_chat_type=ThreadChatType.DESKTOP_USE,
         thread_chat_from=ThreadChatFromChoices.FROM_AI,
         text=json.dumps({'actions': [{'action': 'task_canceled'}]}),
     )
     db.add(ai_message)
     db.commit()
-    db.refresh(ai_message)
 
     return {'message': 'Success'}
 

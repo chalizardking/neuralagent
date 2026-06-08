@@ -138,18 +138,12 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
     if not current_subtask:
         current_plan.status = ThreadTaskPlanStatus.COMPLETED
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
 
         task.status = ThreadTaskStatus.COMPLETED
         db.add(task)
-        db.commit()
-        db.refresh(task)
 
         instance.status = ThreadStatus.STANDBY
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -160,7 +154,6 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
         )
         db.add(ai_message)
         db.commit()
-        db.refresh(ai_message)
 
         return {'action': 'task_completed'}
 
@@ -371,18 +364,12 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
             # Mark plan, task, and thread as failed
             current_plan.status = ThreadTaskPlanStatus.FAILED
             db.add(current_plan)
-            db.commit()
-            db.refresh(current_plan)
 
             task.status = ThreadTaskStatus.FAILED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
-            db.commit()
-            db.refresh(instance)
 
             ai_message = ThreadMessage(
                 thread_id=instance.id,
@@ -393,7 +380,6 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
             )
             db.add(ai_message)
             db.commit()
-            db.refresh(ai_message)
 
         elif action_type == 'tool_use':
             tool = act['params'].get('tool')
