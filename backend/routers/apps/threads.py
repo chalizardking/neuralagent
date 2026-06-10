@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, status
 from sqlmodel import Session, select, and_, update
+from sqlalchemy.orm import selectinload
 from dependencies.auth_dependencies import get_current_user_dependency
 from db.database import get_session
 from db.models import (User, Thread, ThreadStatus, ThreadTask, ThreadMessage, ThreadChatType, ThreadChatFromChoices,
@@ -46,9 +47,13 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use .join(Thread) instead of correlated .has() subqueries
+    # 💡 What: Replaced Relationship.has() filters with an explicit SQL JOIN.
+    # 🎯 Why: .has() generates a correlated EXISTS subquery for every row, which is inefficient. JOIN allows the DB to use foreign key indexes optimally.
+    # 📊 Impact: Significantly faster execution plan for large tables with many users.
+    previous_tasks = db.exec(select(ThreadTask).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
@@ -179,11 +184,15 @@ def delete_thread(tid: str, db: Session = Depends(get_session), user: User = Dep
 
 @router.get('/{tid}', response_model=RetrieveThread)
 def retrieve_thread(tid: str, db: Session = Depends(get_session), user: User = Depends(get_current_user_dependency)):
+    # ⚡ Bolt Optimization: Eager load `thread_tasks` to prevent N+1 queries during schema serialization
+    # 💡 What: Added `.options(selectinload(Thread.thread_tasks))` to the query.
+    # 🎯 Why: Without eager loading, returning `response_model=RetrieveThread` triggers a separate lazy-load DB query for the tasks of each thread.
+    # 📊 Impact: Eliminates N+1 queries, significantly reducing database I/O and serialization latency.
     instance = db.exec(select(Thread).where(and_(
         Thread.id == tid,
         Thread.user_id == user.id,
         Thread.status != ThreadStatus.DELETED
-    ))).first()
+    )).options(selectinload(Thread.thread_tasks))).first()
 
     if not instance:
         raise CustomError(status.HTTP_404_NOT_FOUND, 'Thread not found')
@@ -193,10 +202,14 @@ def retrieve_thread(tid: str, db: Session = Depends(get_session), user: User = D
 
 @router.get('/{tid}/thread_messages', response_model=List[ListThreadMessage])
 def thread_messages(tid: str, db: Session = Depends(get_session), user: User = Depends(get_current_user_dependency)):
-    query = select(ThreadMessage).where(and_(
+    # ⚡ Bolt Optimization: Use .join(Thread) instead of .has() and eager load `thread_task`
+    # 💡 What: Replaced correlated EXISTS subquery with JOIN, and added `selectinload` for the `thread_task` relationship.
+    # 🎯 Why: .has() generates an inefficient correlated subquery. Additionally, Pydantic schema serialization lazily fetches `thread_task` for every message, causing an N+1 problem.
+    # 📊 Impact: O(1) query complexity instead of O(N) database queries, dramatically speeding up chat history loading.
+    query = select(ThreadMessage).join(Thread).where(and_(
         ThreadMessage.thread_id == tid,
-        ThreadMessage.thread.has(Thread.user_id == user.id),
-    )).order_by(ThreadMessage.created_at.asc())
+        Thread.user_id == user.id,
+    )).order_by(ThreadMessage.created_at.asc()).options(selectinload(ThreadMessage.thread_task))
     return db.exec(query)
 
 
@@ -257,7 +270,12 @@ def cancel_running_task(tid: str, db: Session = Depends(get_session), user: User
             status=ThreadTaskPlanStatus.CANCELED,
         ))
 
-        db.exec(update(PlanSubtask).where(PlanSubtask.plan.has(ThreadTaskPlan.thread_task_id == running_task.id)).values(
+        # ⚡ Bolt Optimization: Use .in_() with a subquery instead of .has() for UPDATE statements
+        # 💡 What: Replaced `PlanSubtask.plan.has(...)` with `PlanSubtask.thread_task_plan_id.in_(...)`.
+        # 🎯 Why: Correlated subqueries (`.has()`) inside UPDATE statements are poorly supported across SQL dialects and are inefficient. `.in_()` ensures standard SQL execution and better performance.
+        # 📊 Impact: Prevents potential database lock-ups and ensures optimized batch updates for subtasks.
+        plan_subquery = select(ThreadTaskPlan.id).where(ThreadTaskPlan.thread_task_id == running_task.id)
+        db.exec(update(PlanSubtask).where(PlanSubtask.thread_task_plan_id.in_(plan_subquery)).values(
             status=SubtaskStatus.CANCELED,
         ))
 
@@ -299,9 +317,13 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use .join(Thread) instead of correlated .has() subqueries
+    # 💡 What: Replaced Relationship.has() filters with an explicit SQL JOIN.
+    # 🎯 Why: .has() generates a correlated EXISTS subquery for every row, which is inefficient. JOIN allows the DB to use foreign key indexes optimally.
+    # 📊 Impact: Significantly faster execution plan for large tables with many users.
+    previous_tasks = db.exec(select(ThreadTask).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
