@@ -79,8 +79,9 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
         current_task=create_thread_obj.task,
     )
     db.add(instance)
-    db.commit()
-    db.refresh(instance)
+    # ⚡ Bolt Optimization: Replace db.commit() + db.refresh() with db.flush() for intermediate IDs
+    # 💡 Why: Avoids multiple sequential DB I/O transactions
+    db.flush()
 
     user_message = ThreadMessage(
         thread_id=instance.id,
@@ -89,8 +90,7 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
         text=create_thread_obj.task,
     )
     db.add(user_message)
-    db.commit()
-    db.refresh(user_message)
+    db.flush()
 
     response_data['thread_id'] = instance.id
 
@@ -103,8 +103,7 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             extended_thinking_mode=create_thread_obj.extended_thinking_mode or response_data.get('is_extended_thinking_mode_requested', False),
         )
         db.add(thread_task)
-        db.commit()
-        db.refresh(thread_task)
+        db.flush()
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -113,13 +112,12 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
+        db.flush()
 
         instance.status = ThreadStatus.WORKING
         db.add(instance)
+        # Final commit at the end of the block
         db.commit()
-        db.refresh(instance)
 
         return response_data
     else:
@@ -130,8 +128,8 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             text=json.dumps(response_data),
         )
         db.add(ai_message)
+        # Final commit at the end of the block
         db.commit()
-        db.refresh(ai_message)
 
         return response_data
 
@@ -333,8 +331,9 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
         text=obj.text,
     )
     db.add(user_message)
-    db.commit()
-    db.refresh(user_message)
+    # ⚡ Bolt Optimization: Replace db.commit() + db.refresh() with db.flush() for intermediate IDs
+    # 💡 Why: Avoids multiple sequential DB I/O transactions
+    db.flush()
 
     if response_data.get('type') == 'desktop_task':
         thread_task = ThreadTask(
@@ -345,8 +344,7 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
             extended_thinking_mode=obj.extended_thinking_mode or response_data.get('is_extended_thinking_mode_requested', False),
         )
         db.add(thread_task)
-        db.commit()
-        db.refresh(thread_task)
+        db.flush()
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -355,13 +353,12 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
+        db.flush()
 
         instance.status = ThreadStatus.WORKING
         db.add(instance)
+        # Final commit at the end of the block
         db.commit()
-        db.refresh(instance)
 
         return response_data
     else:
@@ -372,7 +369,7 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
             text=json.dumps(response_data),
         )
         db.add(ai_message)
+        # Final commit at the end of the block
         db.commit()
-        db.refresh(ai_message)
 
         return response_data
