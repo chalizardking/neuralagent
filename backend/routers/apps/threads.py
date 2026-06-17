@@ -46,10 +46,22 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
-    )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
+    # ⚡ Bolt Optimization: Use JOIN and explicit column selection instead of .has() correlated subqueries
+    # 💡 Why: .has() generates an EXISTS subquery per row which is slow. Selecting full models causes memory bloat.
+    # 📊 Impact: O(1) query complexity and prevents full object N+1 loading into memory
+    # ⚡ Bolt Optimization: Use JOIN and explicit column selection instead of .has() correlated subqueries
+    # 💡 Why: .has() generates an EXISTS subquery per row which is slow. Selecting full models causes memory bloat.
+    # 📊 Impact: O(1) query complexity and prevents full object N+1 loading into memory
+    previous_tasks = db.exec(
+        select(ThreadTask.task_text, ThreadTask.status)
+        .join(Thread)
+        .where(and_(
+            Thread.user_id == user.id,
+            Thread.status != ThreadStatus.DELETED,
+        ))
+        .order_by(ThreadTask.created_at.desc())
+        .limit(10)
+    ).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
         previous_tasks_arr.append({
@@ -299,10 +311,16 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
-    )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
+    previous_tasks = db.exec(
+        select(ThreadTask.task_text, ThreadTask.status)
+        .join(Thread)
+        .where(and_(
+            Thread.user_id == user.id,
+            Thread.status != ThreadStatus.DELETED,
+        ))
+        .order_by(ThreadTask.created_at.desc())
+        .limit(10)
+    ).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
         previous_tasks_arr.append({
