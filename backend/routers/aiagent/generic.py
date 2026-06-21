@@ -114,9 +114,12 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
             thread_task_id=task.id,
         )
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
+        # ⚡ Bolt Optimization: flush instead of commit to get current_plan.id without ending transaction
+        # 💡 Why: Flushing allows us to assign foreign keys to subtasks without committing yet
+        # 📊 Impact: Avoids multiple separate transactions, lowering database overhead
+        db.flush()
 
+        subtasks_to_add = []
         for i, subtask_item in enumerate(plan):
             subtask = PlanSubtask(
                 thread_task_plan_id=current_plan.id,
@@ -126,9 +129,14 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
                 #     'type') == 'desktop_subtask' else SubtaskType.BROWSER,
                 ordering=i + 1,
             )
-            db.add(subtask)
-            db.commit()
-            db.refresh(subtask)
+            subtasks_to_add.append(subtask)
+
+        # ⚡ Bolt Optimization: Use add_all() and single commit instead of O(N) commits
+        # 💡 Why: Inserting each subtask in its own transaction is O(N) database trips. A single commit is O(1).
+        # 📊 Impact: Significantly faster creation of tasks, especially for complex tasks with many subtasks
+        if subtasks_to_add:
+            db.add_all(subtasks_to_add)
+        db.commit()
 
     current_subtask = db.exec(select(PlanSubtask).where(and_(
         PlanSubtask.status == SubtaskStatus.ACTIVE,
@@ -138,18 +146,12 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
     if not current_subtask:
         current_plan.status = ThreadTaskPlanStatus.COMPLETED
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
 
         task.status = ThreadTaskStatus.COMPLETED
         db.add(task)
-        db.commit()
-        db.refresh(task)
 
         instance.status = ThreadStatus.STANDBY
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -159,8 +161,11 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
             text=json.dumps({'actions': [{'action': 'task_completed'}]}),
         )
         db.add(ai_message)
+
+        # ⚡ Bolt Optimization: Consolidate multiple commits into a single commit
+        # 💡 Why: Committing current_plan, task, instance, and ai_message separately requires 4 DB trips. Consolidating reduces to 1.
+        # 📊 Impact: Faster subtask completion and lower latency
         db.commit()
-        db.refresh(ai_message)
 
         return {'action': 'task_completed'}
 
@@ -371,18 +376,12 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
             # Mark plan, task, and thread as failed
             current_plan.status = ThreadTaskPlanStatus.FAILED
             db.add(current_plan)
-            db.commit()
-            db.refresh(current_plan)
 
             task.status = ThreadTaskStatus.FAILED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
-            db.commit()
-            db.refresh(instance)
 
             ai_message = ThreadMessage(
                 thread_id=instance.id,
@@ -392,8 +391,11 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                 text=json.dumps({'actions': [{'action': 'task_failed'}]}),
             )
             db.add(ai_message)
+
+            # ⚡ Bolt Optimization: Consolidate multiple commits into a single commit
+            # 💡 Why: Committing current_plan, task, instance, and ai_message separately requires 4 DB trips. Consolidating reduces to 1.
+            # 📊 Impact: Faster failure handling and lower database load
             db.commit()
-            db.refresh(ai_message)
 
         elif action_type == 'tool_use':
             tool = act['params'].get('tool')
