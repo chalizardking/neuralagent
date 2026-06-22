@@ -117,6 +117,11 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
         db.commit()
         db.refresh(current_plan)
 
+        # ⚡ Bolt Optimization: Batch database insertions for PlanSubtasks
+        # 💡 What: Collect all subtasks in a list and insert them with a single db.add_all() and db.commit() instead of in a loop.
+        # 🎯 Why: To eliminate an N+1 query problem where multiple consecutive separate DB transactions cause network overhead.
+        # 📊 Impact: Significantly reduces DB connection overhead, especially for threads with many subtasks.
+        subtasks_to_add = []
         for i, subtask_item in enumerate(plan):
             subtask = PlanSubtask(
                 thread_task_plan_id=current_plan.id,
@@ -126,9 +131,13 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
                 #     'type') == 'desktop_subtask' else SubtaskType.BROWSER,
                 ordering=i + 1,
             )
-            db.add(subtask)
+            subtasks_to_add.append(subtask)
+
+        if subtasks_to_add:
+            db.add_all(subtasks_to_add)
             db.commit()
-            db.refresh(subtask)
+            for subtask in subtasks_to_add:
+                db.refresh(subtask)
 
     current_subtask = db.exec(select(PlanSubtask).where(and_(
         PlanSubtask.status == SubtaskStatus.ACTIVE,
