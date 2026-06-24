@@ -191,12 +191,19 @@ def retrieve_thread(tid: str, db: Session = Depends(get_session), user: User = D
     return instance
 
 
+from sqlalchemy.orm import selectinload
+
 @router.get('/{tid}/thread_messages', response_model=List[ListThreadMessage])
 def thread_messages(tid: str, db: Session = Depends(get_session), user: User = Depends(get_current_user_dependency)):
-    query = select(ThreadMessage).where(and_(
+    # ⚡ Bolt Optimization: Replaced `.has()` with `.join(Thread)` and added `.options(selectinload(...))`
+    # 💡 Why: `.has()` creates a correlated EXISTS subquery which can be slow. Returning models with
+    #    nested relationships without eager loading triggers N+1 queries during schema serialization.
+    # 📊 Impact: Avoids N+1 query issue for the `thread_task` relation on `ThreadMessage` and improves
+    #    the database read performance by relying on an explicit JOIN.
+    query = select(ThreadMessage).join(Thread).where(and_(
         ThreadMessage.thread_id == tid,
-        ThreadMessage.thread.has(Thread.user_id == user.id),
-    )).order_by(ThreadMessage.created_at.asc())
+        Thread.user_id == user.id,
+    )).options(selectinload(ThreadMessage.thread_task)).order_by(ThreadMessage.created_at.asc())
     return db.exec(query)
 
 
