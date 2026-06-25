@@ -46,9 +46,12 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use .join() instead of .has() for relationship filtering
+    # 💡 Why: .has() generates a correlated EXISTS subquery which can be slow. JOIN is generally faster.
+    # 📊 Impact: Improves query performance by avoiding N+1 / slow subquery execution
+    previous_tasks = db.exec(select(ThreadTask).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
@@ -193,9 +196,12 @@ def retrieve_thread(tid: str, db: Session = Depends(get_session), user: User = D
 
 @router.get('/{tid}/thread_messages', response_model=List[ListThreadMessage])
 def thread_messages(tid: str, db: Session = Depends(get_session), user: User = Depends(get_current_user_dependency)):
-    query = select(ThreadMessage).where(and_(
+    # ⚡ Bolt Optimization: Use .join() instead of .has() for relationship filtering
+    # 💡 Why: .has() generates a correlated EXISTS subquery which can be slow. JOIN is generally faster.
+    # 📊 Impact: Improves query performance by avoiding N+1 / slow subquery execution
+    query = select(ThreadMessage).join(Thread).where(and_(
         ThreadMessage.thread_id == tid,
-        ThreadMessage.thread.has(Thread.user_id == user.id),
+        Thread.user_id == user.id,
     )).order_by(ThreadMessage.created_at.asc())
     return db.exec(query)
 
@@ -257,7 +263,11 @@ def cancel_running_task(tid: str, db: Session = Depends(get_session), user: User
             status=ThreadTaskPlanStatus.CANCELED,
         ))
 
-        db.exec(update(PlanSubtask).where(PlanSubtask.plan.has(ThreadTaskPlan.thread_task_id == running_task.id)).values(
+        # ⚡ Bolt Optimization: Replace .has() in UPDATE with a subquery
+        # 💡 Why: .has() creates EXISTS correlated subquery. Explicit IN subquery is often optimized better and broadly supported for UPDATEs.
+        # 📊 Impact: Improves update performance and compatibility
+        subq = select(ThreadTaskPlan.id).where(ThreadTaskPlan.thread_task_id == running_task.id)
+        db.exec(update(PlanSubtask).where(PlanSubtask.thread_task_plan_id.in_(subq)).values(
             status=SubtaskStatus.CANCELED,
         ))
 
@@ -299,9 +309,12 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use .join() instead of .has() for relationship filtering
+    # 💡 Why: .has() generates a correlated EXISTS subquery which can be slow. JOIN is generally faster.
+    # 📊 Impact: Improves query performance by avoiding N+1 / slow subquery execution
+    previous_tasks = db.exec(select(ThreadTask).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
