@@ -114,8 +114,7 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
             thread_task_id=task.id,
         )
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
+        db.flush()
 
         for i, subtask_item in enumerate(plan):
             subtask = PlanSubtask(
@@ -127,8 +126,8 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
                 ordering=i + 1,
             )
             db.add(subtask)
-            db.commit()
-            db.refresh(subtask)
+
+        db.commit()
 
     current_subtask = db.exec(select(PlanSubtask).where(and_(
         PlanSubtask.status == SubtaskStatus.ACTIVE,
@@ -138,18 +137,12 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
     if not current_subtask:
         current_plan.status = ThreadTaskPlanStatus.COMPLETED
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
 
         task.status = ThreadTaskStatus.COMPLETED
         db.add(task)
-        db.commit()
-        db.refresh(task)
 
         instance.status = ThreadStatus.STANDBY
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -160,7 +153,6 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
         )
         db.add(ai_message)
         db.commit()
-        db.refresh(ai_message)
 
         return {'action': 'task_completed'}
 
@@ -326,8 +318,6 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                     chain_of_thought=response_item.get('reasoning_content', {}).get('text'),
                 )
                 db.add(thinking_message)
-                db.commit()
-                db.refresh(thinking_message)
             elif response_item.get('type') == 'text':
                 response_data = extract_json(response_item.get('text'))
     else:
@@ -353,8 +343,6 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                 text=memory_text,
             )
             db.add(memory_entry)
-            db.commit()
-            db.refresh(memory_entry)
 
     # Iterate over all actions
     actions_arr = response_data.get('actions', [])
@@ -364,36 +352,26 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
         if action_type == 'subtask_completed' and len(actions_arr) == 1:
             current_subtask.status = SubtaskStatus.COMPLETED
             db.add(current_subtask)
-            db.commit()
-            db.refresh(current_subtask)
 
         elif action_type == 'subtask_failed':
             # Mark plan, task, and thread as failed
             current_plan.status = ThreadTaskPlanStatus.FAILED
             db.add(current_plan)
-            db.commit()
-            db.refresh(current_plan)
 
             task.status = ThreadTaskStatus.FAILED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
-            db.commit()
-            db.refresh(instance)
 
-            ai_message = ThreadMessage(
+            ai_message_failed = ThreadMessage(
                 thread_id=instance.id,
                 thread_task_id=task.id,
                 thread_chat_type=ThreadChatType.DESKTOP_USE,
                 thread_chat_from=ThreadChatFromChoices.FROM_AI,
                 text=json.dumps({'actions': [{'action': 'task_failed'}]}),
             )
-            db.add(ai_message)
-            db.commit()
-            db.refresh(ai_message)
+            db.add(ai_message_failed)
 
         elif action_type == 'tool_use':
             tool = act['params'].get('tool')
@@ -405,8 +383,6 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                     text=args.get('text', ''),
                 )
                 db.add(memory_entry)
-                db.commit()
-                db.refresh(memory_entry)
 
             elif tool in ['read_pdf', 'fetch_url', 'summarize_youtube_video']:
                 tool_output_text = run_tool_server_side(tool, args)
@@ -415,7 +391,6 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                     text=tool_output_text,
                 )
                 db.add(memory_entry)
-                db.commit()
-                db.refresh(memory_entry)
 
+    db.commit()
     return response_data
