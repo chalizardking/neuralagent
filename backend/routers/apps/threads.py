@@ -73,14 +73,16 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             if response_data.get('is_browser_task') is False:
                 raise CustomError(status.HTTP_400_BAD_REQUEST, 'Not_Browser_Task_BG_Mode')
 
+    # ⚡ Bolt Optimization: Consolidate db.commit() and db.refresh()
+    # 💡 Why: Sequential commits and refreshes for each object cause massive DB overhead.
+    # 📊 Impact: Substantially faster thread creation, significantly fewer network hops and I/O wait times.
     instance = Thread(
         title=ai_helpers.generate_thread_title(create_thread_obj.task),
         user_id=user.id,
         current_task=create_thread_obj.task,
     )
     db.add(instance)
-    db.commit()
-    db.refresh(instance)
+    db.flush()  # Only flush to get instance.id
 
     user_message = ThreadMessage(
         thread_id=instance.id,
@@ -89,8 +91,6 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
         text=create_thread_obj.task,
     )
     db.add(user_message)
-    db.commit()
-    db.refresh(user_message)
 
     response_data['thread_id'] = instance.id
 
@@ -103,8 +103,6 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             extended_thinking_mode=create_thread_obj.extended_thinking_mode or response_data.get('is_extended_thinking_mode_requested', False),
         )
         db.add(thread_task)
-        db.commit()
-        db.refresh(thread_task)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -113,13 +111,11 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
 
         instance.status = ThreadStatus.WORKING
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
+
+        db.commit()  # Single commit at the end
 
         return response_data
     else:
@@ -130,8 +126,8 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
             text=json.dumps(response_data),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
+
+        db.commit()  # Single commit at the end
 
         return response_data
 
