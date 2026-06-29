@@ -107,28 +107,26 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
             text=json.dumps(plan_response_data),
         )
         db.add(plan_ai_message)
-        db.commit()
-        db.refresh(plan_ai_message)
 
+        # ⚡ Bolt Optimization: Consolidate db.commit() and db.refresh()
+        # 💡 Why: Sequential commits and refreshes for each object and inside a loop cause massive DB overhead.
+        # 📊 Impact: Substantially faster task initialization and subtask insertion by batching inserts.
         current_plan = ThreadTaskPlan(
             thread_task_id=task.id,
         )
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
+        db.flush() # Only flush to get current_plan.id
 
+        subtasks_to_add = []
         for i, subtask_item in enumerate(plan):
-            subtask = PlanSubtask(
+            subtasks_to_add.append(PlanSubtask(
                 thread_task_plan_id=current_plan.id,
                 subtask_text=subtask_item.get('subtask'),
                 subtask_type=SubtaskType.DESKTOP,
-                # subtask_type=SubtaskType.DESKTOP if subtask_item.get(
-                #     'type') == 'desktop_subtask' else SubtaskType.BROWSER,
                 ordering=i + 1,
-            )
-            db.add(subtask)
-            db.commit()
-            db.refresh(subtask)
+            ))
+        db.add_all(subtasks_to_add)
+        db.commit() # Commit all changes at once
 
     current_subtask = db.exec(select(PlanSubtask).where(and_(
         PlanSubtask.status == SubtaskStatus.ACTIVE,
@@ -136,20 +134,17 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
     )).order_by(PlanSubtask.ordering.asc())).first()
 
     if not current_subtask:
+        # ⚡ Bolt Optimization: Consolidate db.commit() and db.refresh()
+        # 💡 Why: Multiple sequential commits add unnecessary database overhead.
+        # 📊 Impact: Substantially faster state transition by batching updates.
         current_plan.status = ThreadTaskPlanStatus.COMPLETED
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
 
         task.status = ThreadTaskStatus.COMPLETED
         db.add(task)
-        db.commit()
-        db.refresh(task)
 
         instance.status = ThreadStatus.STANDBY
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -159,8 +154,8 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
             text=json.dumps({'actions': [{'action': 'task_completed'}]}),
         )
         db.add(ai_message)
-        db.commit()
-        db.refresh(ai_message)
+
+        db.commit() # Single commit at the end
 
         return {'action': 'task_completed'}
 
@@ -368,21 +363,18 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
             db.refresh(current_subtask)
 
         elif action_type == 'subtask_failed':
+            # ⚡ Bolt Optimization: Consolidate db.commit() and db.refresh()
+            # 💡 Why: Multiple sequential commits add unnecessary database overhead.
+            # 📊 Impact: Faster state transition and error handling by batching updates.
             # Mark plan, task, and thread as failed
             current_plan.status = ThreadTaskPlanStatus.FAILED
             db.add(current_plan)
-            db.commit()
-            db.refresh(current_plan)
 
             task.status = ThreadTaskStatus.FAILED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
-            db.commit()
-            db.refresh(instance)
 
             ai_message = ThreadMessage(
                 thread_id=instance.id,
@@ -392,8 +384,8 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                 text=json.dumps({'actions': [{'action': 'task_failed'}]}),
             )
             db.add(ai_message)
-            db.commit()
-            db.refresh(ai_message)
+
+            db.commit() # Single commit at the end
 
         elif action_type == 'tool_use':
             tool = act['params'].get('tool')
