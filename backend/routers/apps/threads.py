@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, status
 from sqlmodel import Session, select, and_, update
+from sqlalchemy.orm import selectinload
 from dependencies.auth_dependencies import get_current_user_dependency
 from db.database import get_session
 from db.models import (User, Thread, ThreadStatus, ThreadTask, ThreadMessage, ThreadChatType, ThreadChatFromChoices,
@@ -193,10 +194,13 @@ def retrieve_thread(tid: str, db: Session = Depends(get_session), user: User = D
 
 @router.get('/{tid}/thread_messages', response_model=List[ListThreadMessage])
 def thread_messages(tid: str, db: Session = Depends(get_session), user: User = Depends(get_current_user_dependency)):
-    query = select(ThreadMessage).where(and_(
+    # ⚡ Bolt Optimization: Use JOIN and selectinload() to resolve N+1 queries during schema serialization
+    # 💡 Why: Correlated EXISTS via .has() is slow, and Pydantic serialization of thread_task triggers an N+1 lazy-load
+    # 📊 Impact: Reduces DB queries for thread_messages from N+1 (number of distinct tasks) to exactly 2 queries
+    query = select(ThreadMessage).join(Thread).where(and_(
         ThreadMessage.thread_id == tid,
-        ThreadMessage.thread.has(Thread.user_id == user.id),
-    )).order_by(ThreadMessage.created_at.asc())
+        Thread.user_id == user.id,
+    )).options(selectinload(ThreadMessage.thread_task)).order_by(ThreadMessage.created_at.asc())
     return db.exec(query)
 
 
