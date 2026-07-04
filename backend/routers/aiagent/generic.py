@@ -117,6 +117,8 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
         db.commit()
         db.refresh(current_plan)
 
+        # ⚡ Bolt Optimization: Batch database inserts to avoid N+1 transaction overhead
+        subtasks_to_add = []
         for i, subtask_item in enumerate(plan):
             subtask = PlanSubtask(
                 thread_task_plan_id=current_plan.id,
@@ -126,9 +128,13 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
                 #     'type') == 'desktop_subtask' else SubtaskType.BROWSER,
                 ordering=i + 1,
             )
-            db.add(subtask)
+            subtasks_to_add.append(subtask)
+
+        if subtasks_to_add:
+            db.add_all(subtasks_to_add)
             db.commit()
-            db.refresh(subtask)
+            for subtask in subtasks_to_add:
+                db.refresh(subtask)
 
     current_subtask = db.exec(select(PlanSubtask).where(and_(
         PlanSubtask.status == SubtaskStatus.ACTIVE,
@@ -136,20 +142,15 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
     )).order_by(PlanSubtask.ordering.asc())).first()
 
     if not current_subtask:
+        # ⚡ Bolt Optimization: Consolidate multiple related model updates into a single transaction
         current_plan.status = ThreadTaskPlanStatus.COMPLETED
         db.add(current_plan)
-        db.commit()
-        db.refresh(current_plan)
 
         task.status = ThreadTaskStatus.COMPLETED
         db.add(task)
-        db.commit()
-        db.refresh(task)
 
         instance.status = ThreadStatus.STANDBY
         db.add(instance)
-        db.commit()
-        db.refresh(instance)
 
         ai_message = ThreadMessage(
             thread_id=instance.id,
@@ -159,7 +160,11 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
             text=json.dumps({'actions': [{'action': 'task_completed'}]}),
         )
         db.add(ai_message)
+
         db.commit()
+        db.refresh(current_plan)
+        db.refresh(task)
+        db.refresh(instance)
         db.refresh(ai_message)
 
         return {'action': 'task_completed'}
