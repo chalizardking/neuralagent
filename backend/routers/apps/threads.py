@@ -46,9 +46,12 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use .join() instead of relationship .has() filters
+    # 💡 Why: .has() generates correlated EXISTS subqueries. .join() uses a direct INNER JOIN.
+    # 📊 Impact: Significantly faster execution and better database scan performance.
+    previous_tasks = db.exec(select(ThreadTask).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
@@ -299,9 +302,12 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use .join() instead of relationship .has() filters
+    # 💡 Why: .has() generates correlated EXISTS subqueries. .join() uses a direct INNER JOIN.
+    # 📊 Impact: Significantly faster execution and better database scan performance.
+    previous_tasks = db.exec(select(ThreadTask).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
     for previous_task in previous_tasks:
