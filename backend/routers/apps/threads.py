@@ -202,21 +202,33 @@ def thread_messages(tid: str, db: Session = Depends(get_session), user: User = D
 
 @router.post('/cancel_all_running_tasks')
 def cancel_all_running_tasks(db: Session = Depends(get_session), user: User = Depends(get_current_user_dependency)):
-    db.exec(update(Thread).where(Thread.status == ThreadStatus.WORKING).values(
-        status=ThreadStatus.STANDBY,
-    ))
+    # ⚡ Bolt Optimization: Fix global batch update bug and scope to user.id
+    # 💡 What: Scoped the previously global SQL batch updates to only the current user's records, executed bottom-up.
+    # 🎯 Why: Previously, the batch updates lacked user scoping, risking a global wipe of all users' active tasks.
+    # 📊 Impact: Prevents catastrophic data overwrites and properly filters nested updates using efficient SQL subqueries.
+    user_threads = select(Thread.id).where(Thread.user_id == user.id, Thread.status == ThreadStatus.WORKING)
+    user_tasks = select(ThreadTask.id).where(ThreadTask.thread_id.in_(user_threads), ThreadTask.status == ThreadTaskStatus.WORKING)
+    user_plans = select(ThreadTaskPlan.id).where(ThreadTaskPlan.thread_task_id.in_(user_tasks), ThreadTaskPlan.status == ThreadTaskPlanStatus.ACTIVE)
 
-    db.exec(update(ThreadTask).where(ThreadTask.status == ThreadTaskStatus.WORKING).values(
-        status=ThreadTaskStatus.CANCELED,
-    ))
+    db.exec(update(PlanSubtask).where(
+        PlanSubtask.thread_task_plan_id.in_(user_plans),
+        PlanSubtask.status == SubtaskStatus.ACTIVE
+    ).values(status=SubtaskStatus.CANCELED))
 
-    db.exec(update(ThreadTaskPlan).where(ThreadTaskPlan.status == ThreadTaskPlanStatus.ACTIVE).values(
-        status=ThreadTaskPlanStatus.CANCELED,
-    ))
+    db.exec(update(ThreadTaskPlan).where(
+        ThreadTaskPlan.thread_task_id.in_(user_tasks),
+        ThreadTaskPlan.status == ThreadTaskPlanStatus.ACTIVE
+    ).values(status=ThreadTaskPlanStatus.CANCELED))
 
-    db.exec(update(PlanSubtask).where(PlanSubtask.status == SubtaskStatus.ACTIVE).values(
-        status=SubtaskStatus.CANCELED,
-    ))
+    db.exec(update(ThreadTask).where(
+        ThreadTask.thread_id.in_(user_threads),
+        ThreadTask.status == ThreadTaskStatus.WORKING
+    ).values(status=ThreadTaskStatus.CANCELED))
+
+    db.exec(update(Thread).where(
+        Thread.user_id == user.id,
+        Thread.status == ThreadStatus.WORKING
+    ).values(status=ThreadStatus.STANDBY))
 
     db.commit()
 
