@@ -1,3 +1,6 @@
 ## 2024-05-24 - [Avoid `len(query.all()) > 0` for SQLModel existence checks]
 **Learning:** Checking for existence using `len(query.all()) > 0` in SQLModel/SQLAlchemy will fully execute the query and load all matching models into memory, leading to an N+1 memory footprint. Also learned from codebase context that calling `.first()` on the result object without `.limit(1)` in this setup fails to prevent full database queries.
 **Action:** Always append `.limit(1)` to the `select()` statement before execution (e.g., `db.exec(select(...).limit(1)).first() is not None`) to ensure the DB limits the scan natively.
+## 2024-05-24 - Consolidating Database Transactions in Loops
+**Learning:** Calling `db.commit()` inside an enumeration loop (like iterating through AI-generated steps or responses) triggers a separate database transaction for every item, creating a significant N+1 transaction overhead and blocking execution.
+**Action:** Always accumulate objects meant for insertion into a list (`subtasks_to_add.append(...)`) inside the loop, then call `db.add_all(...)` and a single `db.commit()` outside the loop block. For batch updates, group the `db.add()` calls inside the loop and execute one `db.commit()` at the end of the loop to maximize atomicity and performance.

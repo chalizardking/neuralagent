@@ -117,6 +117,9 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
         db.commit()
         db.refresh(current_plan)
 
+        # ⚡ Bolt Optimization: Batch database inserts to reduce commit overhead
+        # 💡 Why: Calling db.commit() inside a loop causes multiple database transactions which is slow.
+        subtasks_to_add = []
         for i, subtask_item in enumerate(plan):
             subtask = PlanSubtask(
                 thread_task_plan_id=current_plan.id,
@@ -126,9 +129,11 @@ def current_subtask_request(tid: str, current_subtask_request_obj: CurrentSubtas
                 #     'type') == 'desktop_subtask' else SubtaskType.BROWSER,
                 ordering=i + 1,
             )
-            db.add(subtask)
+            subtasks_to_add.append(subtask)
+
+        if subtasks_to_add:
+            db.add_all(subtasks_to_add)
             db.commit()
-            db.refresh(subtask)
 
     current_subtask = db.exec(select(PlanSubtask).where(and_(
         PlanSubtask.status == SubtaskStatus.ACTIVE,
@@ -316,6 +321,7 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
 
     response_data = None
     if task.extended_thinking_mode is True:
+        thinking_messages_to_add = []
         for response_item in response.content:
             if response_item.get('type') == 'reasoning_content':
                 thinking_message = ThreadMessage(
@@ -325,11 +331,15 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                     thread_chat_from=ThreadChatFromChoices.FROM_AI,
                     chain_of_thought=response_item.get('reasoning_content', {}).get('text'),
                 )
-                db.add(thinking_message)
-                db.commit()
-                db.refresh(thinking_message)
+                thinking_messages_to_add.append(thinking_message)
             elif response_item.get('type') == 'text':
                 response_data = extract_json(response_item.get('text'))
+
+        if thinking_messages_to_add:
+            # ⚡ Bolt Optimization: Batch database inserts to reduce commit overhead
+            # 💡 Why: Calling db.commit() inside a loop causes multiple database transactions.
+            db.add_all(thinking_messages_to_add)
+            db.commit()
     else:
         response_data = extract_json(response.content)
 
@@ -356,6 +366,8 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
             db.commit()
             db.refresh(memory_entry)
 
+    # ⚡ Bolt Optimization: Batch database updates for actions to reduce commit overhead
+    # 💡 Why: Grouping db.add() calls and executing a single db.commit() after the loop reduces transaction overhead.
     # Iterate over all actions
     actions_arr = response_data.get('actions', [])
     for act in actions_arr:
@@ -364,25 +376,17 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
         if action_type == 'subtask_completed' and len(actions_arr) == 1:
             current_subtask.status = SubtaskStatus.COMPLETED
             db.add(current_subtask)
-            db.commit()
-            db.refresh(current_subtask)
 
         elif action_type == 'subtask_failed':
             # Mark plan, task, and thread as failed
             current_plan.status = ThreadTaskPlanStatus.FAILED
             db.add(current_plan)
-            db.commit()
-            db.refresh(current_plan)
 
             task.status = ThreadTaskStatus.FAILED
             db.add(task)
-            db.commit()
-            db.refresh(task)
 
             instance.status = ThreadStatus.STANDBY
             db.add(instance)
-            db.commit()
-            db.refresh(instance)
 
             ai_message = ThreadMessage(
                 thread_id=instance.id,
@@ -392,8 +396,6 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                 text=json.dumps({'actions': [{'action': 'task_failed'}]}),
             )
             db.add(ai_message)
-            db.commit()
-            db.refresh(ai_message)
 
         elif action_type == 'tool_use':
             tool = act['params'].get('tool')
@@ -405,8 +407,6 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                     text=args.get('text', ''),
                 )
                 db.add(memory_entry)
-                db.commit()
-                db.refresh(memory_entry)
 
             elif tool in ['read_pdf', 'fetch_url', 'summarize_youtube_video']:
                 tool_output_text = run_tool_server_side(tool, args)
@@ -415,7 +415,8 @@ def next_step(tid: str, next_step_req: NextStepRequest, db: Session = Depends(ge
                     text=tool_output_text,
                 )
                 db.add(memory_entry)
-                db.commit()
-                db.refresh(memory_entry)
+
+    if len(actions_arr) > 0:
+        db.commit()
 
     return response_data
