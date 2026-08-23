@@ -46,15 +46,18 @@ def create_thread(create_thread_obj: CreateThread, db: Session = Depends(get_ses
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use JOIN instead of .has() and fetch only needed columns
+    # 💡 Why: .has() executes correlated subqueries, and full objects consume memory.
+    # 📊 Impact: Faster DB scan and reduced application memory overhead
+    previous_tasks = db.exec(select(ThreadTask.task_text, ThreadTask.status).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
-    for previous_task in previous_tasks:
+    for task_text, task_status in previous_tasks:
         previous_tasks_arr.append({
-            'task': previous_task.task_text,
-            'status': previous_task.status,
+            'task': task_text,
+            'status': task_status,
         })
 
     prompt = ChatPromptTemplate.from_messages([
@@ -299,15 +302,18 @@ def send_message(tid: str, obj: SendMessageObj, db: Session = Depends(get_sessio
 
     llm = llm_provider.get_llm(agent='classifier', temperature=0.1)
 
-    previous_tasks = db.exec(select(ThreadTask).where(and_(
-        ThreadTask.thread.has(Thread.user_id == user.id),
-        ThreadTask.thread.has(Thread.status != ThreadStatus.DELETED),
+    # ⚡ Bolt Optimization: Use JOIN instead of .has() and fetch only needed columns
+    # 💡 Why: .has() executes correlated subqueries, and full objects consume memory.
+    # 📊 Impact: Faster DB scan and reduced application memory overhead
+    previous_tasks = db.exec(select(ThreadTask.task_text, ThreadTask.status).join(Thread).where(and_(
+        Thread.user_id == user.id,
+        Thread.status != ThreadStatus.DELETED,
     )).order_by(ThreadTask.created_at.desc()).limit(10)).all()
     previous_tasks_arr = []
-    for previous_task in previous_tasks:
+    for task_text, task_status in previous_tasks:
         previous_tasks_arr.append({
-            'task': previous_task.task_text,
-            'status': previous_task.status,
+            'task': task_text,
+            'status': task_status,
         })
 
     prompt = ChatPromptTemplate.from_messages([
